@@ -10,6 +10,9 @@ DeepSeek Harness Web profile 插件：**设置左侧栏收纳 + 手工固定**�
 收纳不是一刀切：卡片右侧的「**固定**」按钮可以把任意分页单独留在左侧栏（跨重启、跨浏览器
 生效）。所以「左栏清爽」和「常用分页少点一次」可以同时要。
 
+另外，收纳页顶部有一个开关，可以记住你在**主侧栏**对插件面板做过的「取消固定」——
+重启 dsh 之后它们不会再冒出来（详见下文「记住主侧栏的取消固定」）。
+
 内置分页（通用 / 模型 / 内置插件 / Agent 预设 / 归档会话）保持在原生位置不动。
 
 ```
@@ -70,6 +73,22 @@ DeepSeek Harness Web profile 插件：**设置左侧栏收纳 + 手工固定**�
   写入期间按钮禁用，避免两次相邻点击互相覆盖。
 - 固定项里残留的 id（插件已卸载）不会显示、也不影响收纳，更不会把那一块「撑」出来；
   读不到安装来源时，固定按钮禁用（此时一个分页都没收纳，无从固定）。
+
+### 记住主侧栏的取消固定（跨重启保持）
+
+主侧栏（不是设置左侧栏）里对插件面板点「取消固定」之后，官方只把 unpinned 列表放在内存
+snapshot store 里，插件重载或重启 dsh 就归零——面板会重新冒出来，得再点一次。这一块把
+同一份事实镜像到浏览器本地存储，启动时回放，于是取消固定跨重启保持。
+
+- 位置：收纳页顶部（标题与工具栏之下），一个 `button[role=switch]` 开关，默认**开**。
+- 开：从现在起记住。在主侧栏取消固定某个面板后，防抖 300ms 写回本地存储；启动 / 插件重载时
+  按保存值回放 `setPinned(id, false)`，回放期间用 guard 标志避免自触发写回。
+- 关：清空已记住的列表并停止写入，回到原生行为（取消固定只在本次运行内有效）。
+- 存哪：浏览器 `localStorage` 两个键 —— `dsh-settings-plugin-hub:sidebar-memory-enabled`
+  （`"1"` / `"0"`）与 `dsh-settings-plugin-hub:sidebar-unpinned`（JSON 字符串数组）。
+  不落宿主盘，因此不跨浏览器。
+- 拿不到主侧栏注入面时（`entriesOfSlot('sidebar')` 里取不到 `setPinned` / `hooks.entryPins`），
+  开关显示「当前环境拿不到主侧栏的固定接口」，不崩也不影响收纳。
 
 ### 来源与固定项是怎么来的
 
@@ -279,6 +298,8 @@ node scripts/submit-market-listing.mjs --yes    # fork → 建分支 → 放条�
 - **固定在左侧栏显示**：在任意卡片右侧点「固定」逐条挑选要单独留在左栏的分页，
   已固定的会出现在「固定在左侧栏显示」那一块里（固定数为 0 时这块整个不显示）。
   这是持久的，重启 dsh 后依然生效。
+- **记住主侧栏的取消固定**：收纳页顶部的开关，默认开。开启后，在主侧栏取消固定的面板
+  重启 dsh 后保持收起；关闭则清空记录并回到原生行为。
 - 进了某个插件的原生页之后，点左侧栏的「第三方插件」即可返回分组页。
 - 若某张卡片点击后没跳转（按钮对齐失败），页面会提示你点「重新识别」或「临时显示全部分页」。
 
@@ -289,7 +310,7 @@ cd /vol1/1000/Deepseek-Harness/工作台/插件/dsh-settings-plugin-hub
 npm test          # = node --test tests/*.test.mjs
 ```
 
-115 个测试，分八层：
+测试分九层：
 
 | 文件 | 覆盖 |
 |---|---|
@@ -301,6 +322,7 @@ npm test          # = node --test tests/*.test.mjs
 | `tests/integration.test.mjs` | **两个半边真打**：浏览器的 fetch 直接打到宿主 handler 上（路径/动作头/字段名对不对），固定→落盘→**模拟重启换实例**后固定项仍在，取消到 0 后整块「固定」区域随之隐藏，临时显示全部分页不动固定项 |
 | `tests/install-scripts.test.mjs` | 在临时 profile 上真跑安装/回滚脚本：dry-run 不落盘、幂等、整文件回滚、被别的改动岔开时只摘自己的痕迹 |
 | `tests/submit-market.test.mjs` | 市场投稿脚本：条目文件定位（0/1/多个）、`<owner>__<repo>.yml` 文件名规则、分支名与 PR 正文生成，以及**默认 dry-run 不发网络请求** |
+| `tests/sidebar-memory.test.mjs` | 主侧栏「取消固定」记忆：默认开、启动回放、取消固定后防抖写回、关闭后清空并停写、重新开启保存当前、关闭时不回放、卸载后不再写、本地存储脏数据不抛错、归一化去重并丢弃 `plugins` |
 
 这台机器上 headless Chromium 起不来（root 无沙箱），所以浏览器侧用一个最小假 DOM
 （`tests/fake-dom.mjs`）驱动，而不是跳过。
@@ -311,6 +333,8 @@ npm test          # = node --test tests/*.test.mjs
   `settings.plugin.item` 的配置卡不在收纳范围内——它们本来就不占左侧栏。
 - **固定项只影响本插件对左侧栏的收纳**。它不改别的插件、不改 DSH 设置文档；删掉
   `pins.json` 就等于「全部收纳」。
+- **「记住主侧栏的取消固定」只存在浏览器本地**（localStorage）：换浏览器、清站点数据都不
+  同步；它只是官方内存 pin 的镜像，不改官方的 pin 存储。
 - **分页归属靠 bundle 文本提取**。若某插件的分页 id 是运行时动态拼出来的，它会被判成
   「来源未识别」（仍然被收纳、仍然可点开，仍然可以固定，只是不打来源标签）。
 - **内置分页白名单**（`general / models / plugins / agent-presets / archived-sessions`）写死在
@@ -343,7 +367,7 @@ node scripts/rollback-profile.mjs   # 只摘本插件的痕迹；若安装后没
 | `lib/inventory.js` | 宿主侧纯逻辑：spec 归类、bundle 分页提取、profile 清单、分页→包的分组 |
 | `lib/pins.js` | 固定项存储：读写 `plugin-data/…/pins.json`（原子写、按 profile 分桶） |
 | `lib/index.js` | 宿主插件：三个 HTTP 端点 + 动作头校验 |
-| `lib/client.js` | 浏览器半边：收纳分页注册、左侧栏观察器、点击代理、收纳页与手工选择区、侧栏图标运行时 Pin（`pinNavGlyph`/`navGlyph`） |
+| `lib/client.js` | 浏览器半边：收纳分页注册、左侧栏观察器、点击代理、收纳页与手工选择区、主侧栏「取消固定」记忆、侧栏图标运行时 Pin（`pinNavGlyph`/`navGlyph`） |
 | `cordis.patch.yml` | bundle patch：把宿主半边挂进 profile |
 | `scripts/` | profile 改动的单一实现 + 安装/回滚脚本 + 市场投稿脚本 |
 | `market/` | awesome-dsh-plugin（市场列表数据源）的收录条目，一个文件就是全部投稿 |
